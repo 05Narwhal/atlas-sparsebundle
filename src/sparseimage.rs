@@ -60,6 +60,9 @@ use atlas_fs_core::error::{CorruptKind, Corruption, Error, Location, Result};
 use atlas_fs_core::io::block::{BlockSource, check_range};
 use atlas_fs_core::io::file::FileSource;
 
+mod write;
+pub use write::SparseImageTarget;
+
 /// The structure name used in errors.
 const WHAT: &str = "sparse image header";
 /// Size of the header, which is also the file offset of slot 0.
@@ -258,7 +261,22 @@ impl SparseImageSource {
             .map(|m| m.file_offset.saturating_add(band_bytes))
             .max()
             .unwrap_or(HEADER_LEN as u64);
-        if file_len > mapped_end {
+        // Up to one band past the last mapped slot is the start of a band a
+        // save was adding when it was cut off (see `write`): not mapped yet,
+        // so not part of the disk.
+        // Not when the table is full: anything past it can then only be a
+        // second header, which is refused.
+        let next_slot = mapped
+            .iter()
+            .map(|m| m.slot.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        let tolerated = if (next_slot as usize) < TABLE_ENTRIES {
+            band_bytes
+        } else {
+            0
+        };
+        if file_len > mapped_end.saturating_add(tolerated) {
             return Err(Error::unsupported(
                 "sparse images with data past their band table",
             ));
@@ -675,8 +693,12 @@ mod tests {
             Err(other) => panic!("expected Unsupported, got {other:?}"),
             Ok(_) => panic!("expected Unsupported, got Ok"),
         }
-        // A trailing slot whose table entry is unused counts the same way.
-        let bytes = build(SPB, 4, &[1, 0]);
+        // Two trailing slots with unused entries count the same way; one is
+        // the start of a band a cut-off save was adding.
+        let bytes = build(SPB, 4, &[1, 0, 0]);
+        assert!(matches!(open_bytes(bytes), Err(Error::Unsupported(_))));
+        assert!(open_bytes(build(SPB, 4, &[1, 0])).is_ok());
+        let bytes = build(SPB, 4, &[1, 0, 0]);
         assert!(matches!(open_bytes(bytes), Err(Error::Unsupported(_))));
         // A last band cut short is still fine.
         let mut bytes = build(SPB, 4, &[2, 1]);

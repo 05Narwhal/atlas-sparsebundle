@@ -6,7 +6,8 @@
 //! # Layout
 //!
 //! A bundle is a folder holding `Info.plist` (with a copy in `Info.bckup`),
-//! a `bands` folder and, when the image is encrypted, a `token` file. The
+//! a `bands` folder and a `token` file, which is empty (a non-empty one marks an
+//! encrypted bundle, which is refused). The
 //! property list names the disk and band sizes:
 //!
 //! | Key | Meaning |
@@ -57,6 +58,9 @@ const MAX_BAND_SIZE: u64 = 1 << 30;
 const SECTOR: u64 = 512;
 /// The value of `diskimage-bundle-type`.
 const BUNDLE_TYPE: &str = "com.apple.diskimage.sparsebundle";
+
+mod write;
+pub use write::SparseBundleTarget;
 
 /// Opens the bundle folder at `path` read-only.
 pub fn open(path: &Path) -> Result<Arc<dyn BlockSource>> {
@@ -130,12 +134,15 @@ impl SparseBundleSource {
     /// Opens the bundle folder `bundle`.
     ///
     /// Fails with [`Error::Unsupported`] for an encrypted bundle (it has a
-    /// `token` file), another bundle type or another backing store version,
+    /// `token` file is not empty), another bundle type or another backing store version,
     /// and with [`Error::Corrupt`] when a key is missing or out of range.
     pub fn new(bundle: &Path) -> Result<Self> {
         let token = bundle.join("token");
         match fs::symlink_metadata(&token) {
-            Ok(_) => return Err(Error::unsupported("encrypted disk images")),
+            Ok(meta) if meta.len() > 0 || !meta.is_file() => {
+                return Err(Error::unsupported("encrypted disk images"));
+            }
+            Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => {
                 return Err(Error::io(
@@ -662,9 +669,12 @@ pub mod tests {
     }
 
     #[test]
-    fn token_file_means_encrypted() {
+    fn a_token_with_content_means_encrypted() {
         let temp = bundle(BAND as u64, &[]);
+        // The format notes: the token file is empty. A bundle with one opens.
         temp.write("token", b"");
+        assert!(SparseBundleSource::new(&temp.0).is_ok());
+        temp.write("token", b"\x01");
         unsupported_of(&temp, "encrypted disk images");
         // Checked before the property list is read.
         fs::remove_file(temp.0.join("Info.plist")).unwrap();

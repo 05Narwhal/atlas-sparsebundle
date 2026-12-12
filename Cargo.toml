@@ -20,6 +20,9 @@ test-util = []
 atlas-fs-core = { version = "26.0.3-a", path = "../atlas-fs-core" }
 atlas-dmg = { version = "26.0.3-a", path = "../atlas-dmg" }
 
+[dev-dependencies]
+atlas-fs-core = { version = "26.0.3-a", path = "../atlas-fs-core", features = ["testkit"] }
+
 [lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "deny"

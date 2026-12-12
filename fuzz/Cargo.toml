@@ -26,3 +26,10 @@ path = "fuzz_targets/sparseimage.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sparseimage_write"
+path = "fuzz_targets/sparseimage_write.rs"
+test = false
+doc = false
+bench = false
