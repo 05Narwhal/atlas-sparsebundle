@@ -13,9 +13,9 @@
 //! - A write into a band the table does not map **allocates** a slot: the
 //!   file grows by one band (so the new slot reads as zeros), the data is
 //!   written into it, and only then the band's table entry is written. A
-//!   cut before the entry leaves the image as it was (the reader ignores up
-//!   to one unmapped band at the end of the file, and the next allocation
-//!   cuts it back); a cut after it leaves the band, whole.
+//!   cut before the entry leaves the image as it was (the reader ignores
+//!   unmapped bytes at the end of the file, up to the span of the first
+//!   header, and the next allocation cuts them back); a cut after it leaves the band, whole.
 //! - A write of zeros into an unmapped band allocates nothing: it reads as
 //!   zeros already.
 //! - There is no flush between the band and its entry: a power cut can keep
@@ -193,6 +193,8 @@ impl SparseImageTarget {
             self.file.write_at(at, piece)?;
             at = at.checked_add(n as u64).ok_or_else(overflow)?;
         }
+        // The old bytes must be gone from the disk before the entry can point at the slot.
+        self.file.flush()?;
         Ok(slot)
     }
 
@@ -485,6 +487,12 @@ mod tests {
             assert!(SparseImageTarget::new(mem.clone()).is_err(), "{edit}");
             assert_eq!(mem.snapshot(), bad);
         }
+        // Bytes that reach the span of the second header.
+        let mut reach = build(4, &[1]);
+        reach.resize(HEADER_LEN + 1008 * BAND + 1, 0);
+        let mem = Arc::new(MemTarget::new(reach.clone()));
+        assert!(SparseImageTarget::new(mem.clone()).is_err());
+        assert_eq!(mem.snapshot(), reach);
         // Out of range writes fail and change nothing.
         let (mem, t) = open(build(4, &[1]));
         let before = mem.snapshot();
@@ -496,8 +504,9 @@ mod tests {
     #[test]
     fn a_stray_band_from_a_cut_off_save_is_ignored_and_cut_back() {
         let mut bytes = build(8, &[2]);
-        // The save was adding a band: the file grew by a band, no entry yet.
-        bytes.extend(std::iter::repeat_n(0x77u8, BAND));
+        // Power cut with the file's growth on disk and the table entries lost: it ends
+        // several bands past the last entry.
+        bytes.extend(std::iter::repeat_n(0x77u8, 3 * BAND + 100));
         assert_eq!(reader_view(&bytes).unwrap(), model(8, &[2]));
         let (mem, t) = open(bytes);
         let mut want = model(8, &[2]);

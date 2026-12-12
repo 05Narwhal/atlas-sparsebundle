@@ -45,8 +45,9 @@
 //! - A mapped slot that starts inside the file but is cut short by its end
 //!   reads the missing part as zeros, so an interrupted copy still opens.
 //! - Two table entries naming the same disk band are corrupt.
-//! - A file with bytes past the end of the last slot its table maps is
-//!   `Unsupported`. 1008 slots of the common 1 MiB band hold about 1 GiB;
+//! - A file with bytes past the span of the 1008 slots (header plus 1008
+//!   bands) is `Unsupported`; bytes after the last mapped slot but inside
+//!   the span are ignored (a cut-off save leaves them). 1008 slots of the common 1 MiB band hold about 1 GiB;
 //!   how bigger images extend the table is undocumented (the unknown field
 //!   at byte 32 is a candidate), and refusing beats reading the wrong band.
 //!   To be settled against a large real image in the conformance pass.
@@ -261,22 +262,18 @@ impl SparseImageSource {
             .map(|m| m.file_offset.saturating_add(band_bytes))
             .max()
             .unwrap_or(HEADER_LEN as u64);
-        // Up to one band past the last mapped slot is the start of a band a
-        // save was adding when it was cut off (see `write`): not mapped yet,
-        // so not part of the disk.
-        // Not when the table is full: anything past it can then only be a
-        // second header, which is refused.
-        let next_slot = mapped
-            .iter()
-            .map(|m| m.slot.saturating_add(1))
-            .max()
-            .unwrap_or(0);
-        let tolerated = if (next_slot as usize) < TABLE_ENTRIES {
-            band_bytes
-        } else {
-            0
-        };
-        if file_len > mapped_end.saturating_add(tolerated) {
+        // The slots of the first header span `HEADER_LEN + 1008 bands`. Bytes
+        // after the last mapped slot that end inside that span are what a
+        // cut-off save leaves (bands the file grew by before their table
+        // entries reached the disk, see `write`): not mapped, so not part of
+        // the disk. Anything past the span can only be the second header and
+        // its bands, which are not read.
+        let span = u64::try_from(TABLE_ENTRIES)
+            .ok()
+            .and_then(|n| n.checked_mul(band_bytes))
+            .and_then(|n| n.checked_add(HEADER_LEN as u64))
+            .unwrap_or(u64::MAX);
+        if file_len > span.max(mapped_end) {
             return Err(Error::unsupported(
                 "sparse images with data past their band table",
             ));
@@ -693,13 +690,14 @@ mod tests {
             Err(other) => panic!("expected Unsupported, got {other:?}"),
             Ok(_) => panic!("expected Unsupported, got Ok"),
         }
-        // Two trailing slots with unused entries count the same way; one is
-        // the start of a band a cut-off save was adding.
-        let bytes = build(SPB, 4, &[1, 0, 0]);
-        assert!(matches!(open_bytes(bytes), Err(Error::Unsupported(_))));
-        assert!(open_bytes(build(SPB, 4, &[1, 0])).is_ok());
-        let bytes = build(SPB, 4, &[1, 0, 0]);
-        assert!(matches!(open_bytes(bytes), Err(Error::Unsupported(_))));
+        // Trailing slots with unused entries are what a cut-off save leaves; they open,
+        // as long as they end before the span of the first header.
+        assert!(open_bytes(build(SPB, 4, &[1, 0, 0, 0])).is_ok());
+        let mut reach = build(SPB, 4, &[1]);
+        reach.resize(HEADER_LEN + TABLE_ENTRIES * BAND, 0);
+        assert!(open_bytes(reach.clone()).is_ok());
+        reach.push(0);
+        assert!(matches!(open_bytes(reach), Err(Error::Unsupported(_))));
         // A last band cut short is still fine.
         let mut bytes = build(SPB, 4, &[2, 1]);
         bytes.truncate(bytes.len() - 100);

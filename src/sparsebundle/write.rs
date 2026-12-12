@@ -20,6 +20,7 @@
 //! Band files stay open (at most [`BAND_CACHE`]) with a share mode that lets
 //! others read and not write, on Windows.
 
+use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,12 @@ pub struct SparseBundleTarget {
     len: u64,
     /// Open band files, most recently used last.
     cache: Mutex<Vec<(u64, Arc<FileTarget>)>>,
+    /// Bands written since their file was last synced. A band leaves the cache only
+    /// after its file is synced, so lush reaches every band written.
+    dirty: Mutex<BTreeSet<u64>>,
+    /// Files synced, for the tests.
+    #[cfg(test)]
+    syncs: std::sync::atomic::AtomicUsize,
 }
 
 impl SparseBundleTarget {
@@ -62,6 +69,9 @@ impl SparseBundleTarget {
             band_size: source.band_size,
             len: source.len,
             cache: Mutex::new(Vec::new()),
+            dirty: Mutex::new(BTreeSet::new()),
+            #[cfg(test)]
+            syncs: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -73,15 +83,38 @@ impl SparseBundleTarget {
         self.bands_dir.join(format!("{index:x}"))
     }
 
-    fn remember(&self, index: u64, file: &Arc<FileTarget>) {
-        let mut cache = self.cache();
-        if cache.iter().any(|(i, _)| *i == index) {
-            return;
+    fn dirty(&self) -> MutexGuard<'_, BTreeSet<u64>> {
+        self.dirty.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes the data of band index's file durable.
+    fn sync(&self, file: &FileTarget) -> Result<()> {
+        #[cfg(test)]
+        self.syncs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        file.flush()
+    }
+
+    fn remember(&self, index: u64, file: &Arc<FileTarget>) -> Result<()> {
+        let evicted = {
+            let mut cache = self.cache();
+            if cache.iter().any(|(i, _)| *i == index) {
+                return Ok(());
+            }
+            let evicted = if cache.len() >= BAND_CACHE {
+                Some(cache.remove(0))
+            } else {
+                None
+            };
+            cache.push((index, file.clone()));
+            evicted
+        };
+        // A band written and then forgotten would be missed by `flush`: sync it now.
+        if let Some((old, file)) = evicted
+            && self.dirty().remove(&old)
+        {
+            self.sync(&file)?;
         }
-        if cache.len() >= BAND_CACHE {
-            cache.remove(0);
-        }
-        cache.push((index, file.clone()));
+        Ok(())
     }
 
     /// The open file of band `index`: `None` when there is none and
@@ -121,7 +154,7 @@ impl SparseBundleTarget {
             Err(e) => return Err(e),
         };
         let file = Arc::new(file);
-        self.remember(index, &file);
+        self.remember(index, &file)?;
         Ok(Some(file))
     }
 
@@ -202,14 +235,25 @@ impl BlockTarget for SparseBundleTarget {
             if file.len() < needed {
                 file.set_len(self.band_size.max(needed))?;
             }
-            file.write_at(within, piece)
+            file.write_at(within, piece)?;
+            self.dirty().insert(index);
+            Ok(())
         })
     }
 
     fn flush(&self) -> Result<()> {
-        let files: Vec<Arc<FileTarget>> = self.cache().iter().map(|(_, f)| f.clone()).collect();
-        for file in files {
-            file.flush()?;
+        let dirty = std::mem::take(&mut *self.dirty());
+        let files: Vec<(u64, Arc<FileTarget>)> = self
+            .cache()
+            .iter()
+            .filter(|(i, _)| dirty.contains(i))
+            .cloned()
+            .collect();
+        for (index, file) in files {
+            if let Err(e) = self.sync(&file) {
+                self.dirty().insert(index);
+                return Err(e);
+            }
         }
         // Creating a file changes its folder, not the file.
         sync_dir(&self.bands_dir)
@@ -363,6 +407,25 @@ mod tests {
         assert_eq!(fs::read_dir(temp.0.join("bands")).unwrap().count(), 0);
         t.write_at(3 * BAND as u64 + 5, &[1u8; 20]).unwrap();
         assert!(temp.0.join("bands/3").exists());
+    }
+
+    #[test]
+    fn flush_reaches_a_band_that_fell_out_of_the_cache() {
+        let temp = Temp::bundle(200);
+        let t = SparseBundleTarget::new(&temp.0).unwrap();
+        // 150 bands written: far more than the cache holds, no flush yet.
+        for band in 0..150u64 {
+            t.write_at(band * BAND as u64 + 1, &[1u8; 8]).unwrap();
+        }
+        let evicted = t.syncs.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(evicted >= 150 - BAND_CACHE, "{evicted}");
+        t.flush().unwrap();
+        // Every band written was synced once: on eviction or by the flush.
+        assert_eq!(t.syncs.load(std::sync::atomic::Ordering::SeqCst), 150);
+        assert!(t.dirty().is_empty());
+        // Nothing is synced twice, and a flush with nothing to do syncs nothing.
+        t.flush().unwrap();
+        assert_eq!(t.syncs.load(std::sync::atomic::Ordering::SeqCst), 150);
     }
 
     #[test]
