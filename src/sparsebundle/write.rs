@@ -422,3 +422,63 @@ mod tests {
         assert!(t.write_at(BAND as u64, &[1u8; 4]).is_err());
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::print_stderr)]
+mod outside {
+    //! The bundle of an outside tool, written and handed back to it.
+
+    use super::*;
+
+    /// `Y4_F6_BUNDLE_IN` is a bundle made by `fstool`, `Y4_F6_BUNDLE_OUT` the
+    /// folder of the copy to write; the disk it should now show is written
+    /// beside it as `<out>.expect.raw`.
+    #[test]
+    #[ignore = "needs a bundle made by fstool"]
+    fn outside_bundle() {
+        fn copy_dir(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for e in std::fs::read_dir(from).unwrap() {
+                let e = e.unwrap();
+                let target = to.join(e.file_name());
+                if e.file_type().unwrap().is_dir() {
+                    copy_dir(&e.path(), &target);
+                } else {
+                    std::fs::copy(e.path(), target).unwrap();
+                }
+            }
+        }
+        let from = PathBuf::from(std::env::var("Y4_F6_BUNDLE_IN").unwrap());
+        let out = PathBuf::from(std::env::var("Y4_F6_BUNDLE_OUT").unwrap());
+        let _ = std::fs::remove_dir_all(&out);
+        copy_dir(&from, &out);
+        let t = SparseBundleTarget::new(&out).unwrap();
+        let len = t.len();
+        let mut want = vec![0u8; usize::try_from(len).unwrap()];
+        t.read_at(0, &mut want).unwrap();
+        let mut seed = 0x1234_5679u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for _ in 0..5 {
+            for _ in 0..60 {
+                let at = u64::from(next()) % (len - 9000);
+                let n = 1 + (next() % 8000) as usize;
+                let zero = next() % 9 == 0;
+                let data: Vec<u8> = (0..n)
+                    .map(|_| if zero { 0 } else { (next() >> 7) as u8 })
+                    .collect();
+                t.write_at(at, &data).unwrap();
+                want[usize::try_from(at).unwrap()..][..n].copy_from_slice(&data);
+            }
+            t.flush().unwrap();
+        }
+        drop(t);
+        let mut raw = out.clone().into_os_string();
+        raw.push(".expect.raw");
+        std::fs::write(raw, &want).unwrap();
+    }
+}

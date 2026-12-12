@@ -599,3 +599,61 @@ mod tests {
         let _ = CutDevice::counting;
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::print_stderr)]
+mod outside {
+    //! The images of an outside tool, written and handed back to it.
+
+    use super::*;
+    use atlas_fs_core::io::file::FileTarget;
+
+    /// `Y4_F6_SPARSE_IN` is an image made by `fstool`, `Y4_F6_SPARSE_OUT` the
+    /// path of the copy to write; the disk it should now show is written
+    /// beside it as `<out>.expect.raw`.
+    #[test]
+    #[ignore = "needs an image made by fstool"]
+    fn outside_image() {
+        let from = std::env::var("Y4_F6_SPARSE_IN").unwrap();
+        let out = std::path::PathBuf::from(std::env::var("Y4_F6_SPARSE_OUT").unwrap());
+        std::fs::copy(from, &out).unwrap();
+        let t = SparseImageTarget::new(Arc::new(FileTarget::open(&out).unwrap())).unwrap();
+        let len = t.len();
+        let mut want = vec![0u8; usize::try_from(len).unwrap()];
+        t.read_at(0, &mut want).unwrap();
+        let mut seed = 0x9E37_79B9u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for round in 0..5 {
+            for _ in 0..60 {
+                let at = u64::from(next()) % (len - 9000);
+                let n = 1 + (next() % 8000) as usize;
+                let zero = next() % 9 == 0;
+                let data: Vec<u8> = (0..n)
+                    .map(|_| if zero { 0 } else { (next() >> 7) as u8 })
+                    .collect();
+                t.write_at(at, &data).unwrap();
+                want[usize::try_from(at).unwrap()..][..n].copy_from_slice(&data);
+            }
+            if round == 2 {
+                let data = vec![0xABu8; 3 << 20];
+                t.write_at(1 << 20, &data).unwrap();
+                want[1 << 20..][..data.len()].copy_from_slice(&data);
+            }
+            t.flush().unwrap();
+        }
+        drop(t);
+        let mut raw = out.clone().into_os_string();
+        raw.push(".expect.raw");
+        std::fs::write(raw, &want).unwrap();
+        eprintln!(
+            "{} bytes, file now {}",
+            len,
+            std::fs::metadata(&out).unwrap().len()
+        );
+    }
+}

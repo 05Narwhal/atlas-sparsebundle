@@ -34,7 +34,7 @@ Builds on `atlas-dmg` for its property list parser.
 - **No `unsafe`.** The crate is `#![forbid(unsafe_code)]`.
 - **On-disk bytes are hostile.** Every length, offset and count read from a disk is validated before use. Damage is returned as an error, never a panic, an unchecked index or an unbounded loop.
 - **Lints enforce it.** Clippy's `indexing_slicing`, `arithmetic_side_effects`, `unwrap_used`, `expect_used` and `panic` lints are on for the library code.
-- **Read-only.** Nothing in this crate writes to a disk or image.
+- **Writing is opt-in.** The readers write nothing. `sparseimage::SparseImageTarget` and `sparsebundle::SparseBundleTarget` are `BlockTarget`s: a write goes into the band in place; a band the image does not have yet is allocated, its data written first and its table entry (or its band file) after, so a cut leaves the image as it was or the band whole. Zeros written to a missing band allocate nothing. Header bytes other than table entries, `Info.plist`, `Info.bckup` and `token` are never written, and the disk never changes size. A sparse image whose disk needs more than the 1008 slots of its first header is refused for writing: how the headers that continue it are laid out is not documented.
 - **Fuzzed.** A `cargo-fuzz` target in `fuzz/` runs the parser on arbitrary bytes.
 
 ## Feature flags
