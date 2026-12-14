@@ -1,6 +1,6 @@
 [package]
 name = "atlas-sparsebundle"
-version = "26.0.3-a"
+version = "26.1.0-a"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -18,7 +18,7 @@ test-util = []
 
 [dependencies]
 atlas-fs-core = { version = "26.0.3-a", path = "../atlas-fs-core" }
-atlas-dmg = { version = "26.0.3-a", path = "../atlas-dmg" }
+atlas-dmg = { version = "26.1.0-a", path = "../atlas-dmg" }
 
 [dev-dependencies]
 atlas-fs-core = { version = "26.0.3-a", path = "../atlas-fs-core", features = ["testkit"] }
