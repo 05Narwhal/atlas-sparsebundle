@@ -668,6 +668,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::print_stderr)]
     fn a_cut_between_any_two_file_operations_leaves_old_or_written_bytes() {
         let live = Temp::bundle(8);
         // A disk with some bands written and some missing.
@@ -758,6 +759,7 @@ mod tests {
             }
         }
         assert!(states > 60, "{states} states judged");
+        eprintln!("{states} states of {} file operations judged", log.len());
     }
 }
 
