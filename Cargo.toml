@@ -1,9 +1,9 @@
 [package]
 name = "atlas-sparsebundle"
-version = "26.1.0-a"
+version = "26.1.1-a"
 edition = "2024"
 rust-version = "1.88"
-license = "MIT OR Apache-2.0"
+license = "MPL-2.0"
 description = "Read Apple sparse bundle and sparse image disk images."
 repository = "https://github.com/05Narwhal/atlas-sparsebundle"
 documentation = "https://disk-atlas.julianloy.com/docs"
@@ -17,11 +17,11 @@ authors = ["Julian A. Loy"]
 test-util = []
 
 [dependencies]
-atlas-fs-core = { version = "26.1.0-a", path = "../atlas-fs-core" }
-atlas-dmg = { version = "26.1.0-a", path = "../atlas-dmg" }
+atlas-fs-core = { version = "26.1.1-a", path = "../atlas-fs-core" }
+atlas-dmg = { version = "26.1.1-a", path = "../atlas-dmg" }
 
 [dev-dependencies]
-atlas-fs-core = { version = "26.1.0-a", path = "../atlas-fs-core", features = ["testkit"] }
+atlas-fs-core = { version = "26.1.1-a", path = "../atlas-fs-core", features = ["testkit"] }
 
 [lints.rust]
 unsafe_code = "forbid"

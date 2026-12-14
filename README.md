@@ -45,7 +45,7 @@ Builds on `atlas-dmg` for its property list parser.
 
 ```toml
 [dependencies]
-atlas-sparsebundle = "26.1.0-a"
+atlas-sparsebundle = "26.1.1-a"
 ```
 
 Versions follow `26.MAJOR.MINOR-STAGE`: the year, the major and minor version, and a stage letter (`a` alpha, `b` beta, `s` stable). Cargo treats a stage suffix as a pre-release, so name the version exactly as above.
@@ -58,8 +58,7 @@ Guides and reference live at [disk-atlas.julianloy.com/docs](https://disk-atlas.
 
 ## Licence
 
-Licensed under either of Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) or MIT license
-([LICENSE-MIT](LICENSE-MIT)) at your option.
+MPL-2.0 (see [LICENSE](LICENSE)). Releases before 26.1.1-a were published under other licences (MIT OR Apache-2.0, or GPL-3.0-or-later for 26.1.0-a) and stay under them.
 
 <!-- atlas-family -->
 ## The atlas family
